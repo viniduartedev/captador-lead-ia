@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+.venv/
+venv/
+env/
+.venv*/
+*.xlsx
+*.csv
+.streamlit/secrets.toml
+.env
+*.env
