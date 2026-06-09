@@ -6,7 +6,7 @@ Ferramenta local em Python + Streamlit para mapear leads comerciais da DevTec co
 
 ## Objetivo
 
-Gerar listas de prospeccao comercial por cidade, estado e segmento para apoiar vendas de produtos como MenuTec e AgendaTec, com filtros, score comercial e exportacao para planilha.
+Gerar listas de prospeccao comercial por cidade, estado e segmento para apoiar vendas de produtos como MenuTec e AgendaTec, com filtros, score comercial, enriquecimento opcional de CNPJ e exportacao para planilha.
 
 ## Stack
 
@@ -35,6 +35,7 @@ streamlit run app.py
 - Tabela editavel (`st.data_editor`) para acompanhamento comercial.
 - Exportacao CSV (`;`, `utf-8-sig`) e XLSX.
 - Cache de buscas com TTL de 1 hora para reduzir chamadas repetidas.
+- Enriquecimento opcional por CNPJ com BrasilAPI (TTL de 24 horas por CNPJ).
 
 ## Usando Google Places no modo gratuito/controlado
 
@@ -73,6 +74,30 @@ Configuracao inicial recomendada:
 
 Importante: modo gratuito/controlado reduz risco de consumo excessivo, mas **nao garante custo zero**.
 
+## Enriquecimento por CNPJ com BrasilAPI
+
+- A BrasilAPI e usada apenas quando o CNPJ ja esta preenchido.
+- A busca principal continua sendo Google Places ou OpenStreetMap.
+- Neste MVP, a BrasilAPI **nao descobre CNPJ pelo nome da loja**.
+- O usuario pode preencher o CNPJ manualmente na tabela e clicar em `Enriquecer CNPJ via BrasilAPI`.
+- O enriquecimento pode trazer, quando disponivel:
+  - razao social
+  - nome fantasia
+  - CNAE principal e descricao
+  - situacao cadastral
+  - telefone e e-mail
+  - endereco e UF
+
+## Enriquecimento com Google Place Details
+
+- O Text Search encontra os leads iniciais e salva `Place ID` para cada item.
+- O enriquecimento com Place Details e manual, via botao `Enriquecer telefones com Google Details`.
+- O botao nao roda automaticamente e nao refaz o Text Search.
+- No modo `Gratuito / Teste controlado`, o limite e de ate 10 leads por clique.
+- No modo `Avancado`, o limite e de ate 30 leads por clique.
+- Place Details pode consumir chamadas adicionais da API Google.
+- Nem todo lugar retorna telefone via API, mesmo quando o telefone aparece no Google Maps.
+
 ## Boas praticas no Google Cloud
 
 - Configure alertas e orcamento no Google Cloud.
@@ -82,7 +107,8 @@ Importante: modo gratuito/controlado reduz risco de consumo excessivo, mas **nao
 ## Limitações
 
 - OpenStreetMap e base colaborativa: alguns leads podem nao ter telefone, site ou redes sociais.
-- Google Places pode nao trazer todos os campos em uma unica consulta.
+- Google Places pode nao trazer todos os campos de contato em uma unica consulta.
+- Enriquecimento CNPJ depende de preenchimento manual do CNPJ e disponibilidade dos dados na BrasilAPI.
 
 ## Uso responsavel
 

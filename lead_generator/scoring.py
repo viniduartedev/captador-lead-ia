@@ -48,6 +48,25 @@ def calculate_lead_score(lead: dict) -> int:
     if segment in ADHERENT_SEGMENTS:
         score += 10
 
+    if str(lead.get("CNPJ Enriquecido", "")).strip().lower() == "sim":
+        score += 15
+
+    situacao = str(lead.get("Situação Cadastral", "")).strip().lower()
+    if situacao.startswith("ativa"):
+        score += 10
+
+    if _has_value(lead.get("E-mail CNPJ")):
+        score += 10
+
+    if _has_value(lead.get("Telefone CNPJ")):
+        score += 10
+
+    if str(lead.get("Fonte telefone", "")).strip().lower() == "google place details":
+        score += 10
+
+    if str(lead.get("Enriquecido Google Details", "")).strip().lower() == "sim":
+        score += 10
+
     return min(score, 100)
 
 

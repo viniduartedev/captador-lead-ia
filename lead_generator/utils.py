@@ -21,6 +21,13 @@ def normalize_phone(phone: str | None) -> str:
     return digits
 
 
+def normalize_cnpj(cnpj: str | None) -> str:
+    """Remove mascara e retorna apenas digitos do CNPJ."""
+    if not cnpj:
+        return ""
+    return re.sub(r"\D", "", str(cnpj))
+
+
 def build_whatsapp_link(phone: str | None, message: str) -> str:
     """Monta link wa.me com telefone normalizado e mensagem."""
     normalized = normalize_phone(phone)

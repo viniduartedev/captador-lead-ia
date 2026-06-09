@@ -10,8 +10,13 @@ import requests
 from lead_generator.utils import clean_text, extract_instagram_url
 
 TEXT_SEARCH_URL = "https://maps.googleapis.com/maps/api/place/textsearch/json"
+PLACE_DETAILS_URL = "https://places.googleapis.com/v1/places/{place_id}"
 USER_AGENT = "DevTecLeadGeneratorMVP/0.1 contato: devtec.sistemas@gmail.com"
 PAGE_SIZE_MAX = 20
+PLACE_DETAILS_FIELD_MASK = (
+    "id,displayName,formattedAddress,nationalPhoneNumber,internationalPhoneNumber,"
+    "websiteUri,googleMapsUri,rating,userRatingCount,businessStatus,types"
+)
 
 SEGMENT_QUERIES = {
     "Restaurante": "restaurante",
@@ -40,7 +45,7 @@ class GooglePlacesProvider:
         self.timeout_seconds = timeout_seconds
         self.sleep_seconds = sleep_seconds
 
-    def _request(self, params: dict) -> dict:
+    def _request(self, params: dict) -> tuple[dict, int]:
         try:
             response = requests.get(
                 TEXT_SEARCH_URL,
@@ -85,7 +90,7 @@ class GooglePlacesProvider:
         if api_status not in {"OK", "ZERO_RESULTS"}:
             raise GooglePlacesError(f"Erro da Google Places API: {api_status}")
 
-        return data
+        return data, response.status_code
 
     @staticmethod
     def _to_lead(place: dict, city: str, state: str, segment: str) -> dict:
@@ -95,10 +100,13 @@ class GooglePlacesProvider:
         name = clean_text(place.get("name") or "Sem nome")
         address = clean_text(place.get("formatted_address"))
 
-        place_id = place.get("place_id")
+        place_id = place.get("id") or place.get("place_id")
         maps_link = ""
         if place_id:
-            maps_link = f"https://www.google.com/maps/place/?q=place_id:{place_id}"
+            if str(place_id).startswith("places/"):
+                maps_link = f"https://www.google.com/maps/place/?q=place_id:{place_id.split('/')[-1]}"
+            else:
+                maps_link = f"https://www.google.com/maps/place/?q=place_id:{place_id}"
 
         website = ""
         instagram = ""
@@ -114,10 +122,13 @@ class GooglePlacesProvider:
             "Estado": state,
             "Segmento": segment,
             "Fonte": "Google Places",
+            "Place ID": clean_text(place_id),
             "Google Maps": maps_link,
             "OpenStreetMap": "",
             "Avaliacao": rating if rating is not None else "",
             "Qtd avaliacoes": int(ratings_count) if isinstance(ratings_count, int) else 0,
+            "Telefone Details": "",
+            "Enriquecido Google Details": "",
             "Latitude": geometry.get("lat"),
             "Longitude": geometry.get("lng"),
             "Teve interesse": "",
@@ -131,8 +142,10 @@ class GooglePlacesProvider:
         state: str,
         segments: list[str],
         max_results_per_segment: int,
-    ) -> list[dict]:
+        return_debug: bool = False,
+    ) -> list[dict] | dict:
         leads: list[dict] = []
+        debug_requests: list[dict] = []
 
         for segment in segments:
             if segment not in SEGMENT_QUERIES:
@@ -142,6 +155,7 @@ class GooglePlacesProvider:
             remaining = max(0, max_results_per_segment)
             next_page_token = ""
             first_page = True
+            page_number = 1
 
             while remaining > 0:
                 page_size = min(PAGE_SIZE_MAX, remaining)
@@ -164,7 +178,38 @@ class GooglePlacesProvider:
                         "language": "pt-BR",
                     }
 
-                data = self._request(params)
+                request_payload = {k: v for k, v in params.items() if k != "key"}
+                try:
+                    data, status_code = self._request(params)
+                    debug_requests.append(
+                        {
+                            "tipo": "Text Search",
+                            "segmento": segment,
+                            "query": query,
+                            "pagina": page_number,
+                            "endpoint": TEXT_SEARCH_URL,
+                            "status_code": status_code,
+                            "request_payload": request_payload,
+                            "field_mask": "",
+                            "response_json": data,
+                        }
+                    )
+                except GooglePlacesError as err:
+                    debug_requests.append(
+                        {
+                            "tipo": "Text Search",
+                            "segmento": segment,
+                            "query": query,
+                            "pagina": page_number,
+                            "endpoint": TEXT_SEARCH_URL,
+                            "status_code": None,
+                            "request_payload": request_payload,
+                            "field_mask": "",
+                            "response_json": {},
+                            "erro": err.message,
+                        }
+                    )
+                    raise
                 results = data.get("results", [])
                 if not results:
                     break
@@ -184,5 +229,77 @@ class GooglePlacesProvider:
                     break
 
                 time.sleep(self.sleep_seconds)
+                page_number += 1
 
+        if return_debug:
+            return {"leads": leads, "debug": debug_requests}
         return leads
+
+    def get_place_details(self, place_id: str, return_debug: bool = False) -> dict:
+        place_id = str(place_id or "").strip()
+        if not place_id:
+            raise GooglePlacesError("Erro na requisicao ao Google Place Details. Verifique o Place ID.")
+
+        endpoint = PLACE_DETAILS_URL.format(place_id=place_id)
+        headers = {
+            "Content-Type": "application/json",
+            "X-Goog-Api-Key": self.api_key,
+            "X-Goog-FieldMask": PLACE_DETAILS_FIELD_MASK,
+            "User-Agent": USER_AGENT,
+        }
+
+        try:
+            response = requests.get(endpoint, headers=headers, timeout=self.timeout_seconds)
+        except requests.Timeout as exc:
+            raise GooglePlacesError(
+                "A consulta ao Place Details demorou demais. Tente enriquecer menos leads."
+            ) from exc
+        except requests.ConnectionError as exc:
+            raise GooglePlacesError("Falha de conexao com a Google Places API.") from exc
+
+        if response.status_code == 400:
+            raise GooglePlacesError("Erro na requisicao ao Google Place Details. Verifique o Place ID.")
+        if response.status_code == 403:
+            raise GooglePlacesError(
+                "Nao autorizado. Verifique se a Places API esta ativa e se a API Key permite Place Details."
+            )
+        if response.status_code == 429:
+            raise GooglePlacesError("Limite de requisicoes atingido. Tente menos leads ou aguarde.")
+        if response.status_code in {500, 502, 503, 504}:
+            raise GooglePlacesError("Erro temporario no Google Place Details. Tente novamente em alguns minutos.")
+        if response.status_code >= 400:
+            raise GooglePlacesError(f"Erro HTTP {response.status_code} ao consultar Google Place Details.")
+
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise GooglePlacesError("Resposta invalida da Google Places API.") from exc
+
+        normalized = self._normalize_place_details(data, place_id)
+        if return_debug:
+            return {
+                "details": normalized,
+                "debug": {
+                    "tipo": "Place Details",
+                    "place_id": place_id,
+                    "endpoint": endpoint,
+                    "status_code": response.status_code,
+                    "field_mask": PLACE_DETAILS_FIELD_MASK,
+                    "response_json": data,
+                },
+            }
+        return normalized
+
+    @staticmethod
+    def _normalize_place_details(data: dict, place_id: str) -> dict:
+        phone = clean_text(data.get("nationalPhoneNumber") or data.get("internationalPhoneNumber"))
+        return {
+            "Place ID": clean_text(data.get("id") or place_id),
+            "Telefone Details": phone,
+            "Site Details": clean_text(data.get("websiteUri")),
+            "Endereço Details": clean_text(data.get("formattedAddress")),
+            "Google Maps Details": clean_text(data.get("googleMapsUri")),
+            "Avaliacao Details": data.get("rating") if data.get("rating") is not None else "",
+            "Qtd avaliacoes Details": int(data.get("userRatingCount") or 0),
+            "Status Google Details": clean_text(data.get("businessStatus")),
+        }
